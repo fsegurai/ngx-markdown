@@ -65,13 +65,18 @@ npm install @fsegurai/ngx-markdown marked@^18.0.0 --save
 > `katex ^0.19`, `mermaid ^12` and `emoji-toolkit ^11`. Mermaid 12 requires **Node.js ≥ 22.12** for build tooling and
 > a modern browser (e.g. Safari 17.4+). The `dist` paths used below for KaTeX, Mermaid and Emoji-Toolkit are unchanged.
 
-**Versions** — the library's major version follows Angular's; the latest release is **22.1.0**.
+**Versions** — the library's major version follows Angular's; the latest release is **22.2.0**.
 
 | ngx-markdown | Angular | marked | `@fsegurai/marked-extended-*` (optional) |
 |--------------|---------|--------|------------------------------------------|
+| 22.2.x       | `^22`   | `^18`  | 18.1.0                                   |
 | 22.1.x       | `^22`   | `^18`  | 18.1.0                                   |
 | 22.0.x       | `^22`   | `^18`  | 19.0.0-beta.0                            |
 | 21.x         | `^21`   | `^18`  | —                                        |
+
+> :bulb: **Upgrading from 22.1 to 22.2:** nothing breaks. 22.2.0 adds the DOM-free `@fsegurai/ngx-markdown/core` entry
+> point, `withKatex({ lazy })`, `[renderedHtml]` and a `ready` output that lists the nodes it added (see
+> [CHANGELOG](CHANGELOG.md)).
 
 > :warning: **Upgrading from 22.0 to 22.1:** `src` now loads with `fetch` instead of `HttpClient`. If your app relies on
 > HTTP interceptors, on `HttpErrorResponse` in `(error)`, or on `HttpClient` for relative `src` URLs during
@@ -437,6 +442,33 @@ provideMarkdown({
 ```
 
 > :warning: KaTeX's `trust` option enables commands such as `\href`, `\url`, `\includegraphics`, `\htmlClass`, `\htmlId`, `\htmlStyle` and `\htmlData`, which add links, images and HTML attributes to the output. The KaTeX output is inserted after the HTML sanitization, so this output is not sanitized: keep `trust` set to `false` (the default) for untrusted content, or pass a function that only trusts what you allow, e.g. `trust: ({ command, protocol }) => command === '\\href' && protocol === 'https'`.
+
+#### Lazy formulas (opt-in, 22.2.0)
+Rendering every formula while the content is parsed costs a note with many of them a long task. With `lazy`, the parse
+leaves a placeholder per formula and each one is drawn when it comes near the viewport (an `IntersectionObserver`), as
+`withMermaid({ lazy })` does for diagrams:
+
+```typescript
+provideMarkdown({ plugins: [withKatex({ loader: () => import('katex'), lazy: true })] })
+```
+
+```html
+<!-- or per component -->
+<markdown [data]="markdown" katex [katexOptions]="{ lazy: true, lazyMargin: '50% 0px' }" />
+```
+
+- **Placeholders:** `<span class="ngx-katex-lazy">` (inline) or `<div class="ngx-katex-lazy ngx-katex-display">` (display),
+  holding the escaped TeX source. The sanitizer must keep those elements and their `class` (Angular's does; with a
+  custom function, allow `span`, `div` and `class`). A waiting formula also has `ngx-katex-pending` and
+  `aria-busy="true"`; a drawn one has `ngx-katex-rendered`. To reserve space: `.ngx-katex-pending { min-height: 1.5em; }`.
+- **`ready`** emits once the formulas near the viewport are drawn; the others are drawn as the reader scrolls.
+  `lazyMargin` (default `'100% 0px'`) is the observer's `rootMargin` and `scrollMargin`.
+- **Cache and print:** a formula the service already drew (same TeX and options) is drawn at once, wherever it is, and
+  every waiting formula is drawn on `beforeprint`.
+- **Unchanged:** KaTeX is still loaded before the first parse, a formula KaTeX throws on keeps its source text (and the
+  error is logged), and incremental updates observe the formulas of the new nodes only. Without `IntersectionObserver`,
+  and on the server, the math is rendered while parsing, as without `lazy`. With `macros`, formulas are drawn in the
+  order they come near the viewport, so a `\gdef` made by one is not seen by the ones drawn before it.
 
 ### Diagrams tool
 
@@ -1193,6 +1225,20 @@ provideMarkdown({
 
 > :warning: The function replaces Angular's sanitizer: it **must return safe HTML**. Whatever it returns is inserted in the page.
 
+**Keeping source-position attributes (`data-line`, heading ids, `mx-src-*` classes).** Angular's default sanitizer
+removes `data-*` attributes and `id`s, and keeps `class`. A previewer that stamps blocks with `data-line="3"` (a Marked
+renderer override, or raw HTML) needs a sanitizer that allows them: a `sanitize` function, or `withDomPurify()`, whose
+`config` takes DOMPurify's `ADD_ATTR`. Heading slug ids (`headingIds`) are kept by `withDomPurify()` by default, and
+`class` values such as `mx-src-block` are kept by DOMPurify's defaults. A `postSanitize` hook cannot restore what the
+sanitizer removed, so no further option is needed:
+
+```typescript
+provideMarkdown({
+  plugins: [withDomPurify({ purify: () => import('dompurify'), config: { ADD_ATTR: ['data-line'] } })],
+})
+// or: provideMarkdown({ sanitize: (html) => DOMPurify.sanitize(html, { ADD_ATTR: ['data-line'] }) })
+```
+
 `withDomPurify()` (22.1.0) does that wiring for you, with a private DOMPurify instance loaded on demand (Mermaid's
 shared one is left untouched), and keeps the heading slug `id`s DOMPurify's clobbering check would drop (`## Links`, `##
 Plugins`):
@@ -1413,18 +1459,40 @@ The same way the component works, you can use `markdown` directive to achieve th
   as a code block of that language. The code fence is longer than any backtick run in the file, so the file content
   cannot close it early (the `language` pipe does the same).
 - `load` is emitted for `src` only, after the content has been rendered. `ready` is emitted once the content, including
-  Mermaid diagrams, is rendered. `error` emits a `MarkdownError`: a `MarkdownSourceError` when the `src` request fails
+  Mermaid diagrams, is rendered, with a `MarkdownReadyEvent` (22.2.0): `nodes` lists the top-level nodes the render
+  added or replaced (every top-level node after a whole render, none when the content is unchanged), and `incremental`
+  tells whether the element was updated in place (see `provideMarkdown({ incrementalUpdates })`). Code that
+  post-processes the rendered HTML (hardening, enhancements) walks `event.nodes` instead of diffing the element. `error` emits a `MarkdownError`: a `MarkdownSourceError` when the `src` request fails
   (an `HttpErrorResponse` with `loader: HttpClient`, see [Remote file configuration](#remote-file-configuration)),
   or the `Error` thrown while parsing or rendering (e.g. a missing plugin, or a `MermaidRenderError` when Mermaid
   diagrams fail; the other diagrams are still rendered).
 
 ```typescript
-import { MarkdownError } from '@fsegurai/ngx-markdown';
+import { MarkdownError, MarkdownReadyEvent } from '@fsegurai/ngx-markdown';
 
 onError(error: MarkdownError) {
   console.error(error);
 }
+
+onReady({ nodes, incremental }: MarkdownReadyEvent) {
+  for (const node of nodes) this.harden(node); // only what the update added or replaced
+}
 ```
+
+**Already-rendered HTML (`renderedHtml`, 22.2.0).** To parse the Markdown elsewhere (a Web Worker running Marked, a
+server), hand the component the HTML it rendered for `data`:
+
+```html
+<markdown [data]="markdown" [renderedHtml]="html" [plugins]="{ katex: true }" />
+```
+
+The HTML replaces Marked's output: it goes through the sanitizer (`SANITIZE`, unless `disableSanitizer`), the
+`postSanitize` hooks of the plugins and the `render` hooks (KaTeX, Mermaid, Prism, the clipboard buttons...), exactly as
+Marked's own output does. The `preprocess` hooks still run on `data` (so `frontMatter` and `metadata` keep working);
+Marked, the `postprocess` hooks and the heading ids are skipped, and `headings` emits `[]`. Set `renderedHtml` before
+the `data` it renders (like the other rendering options, a change of it applies to the next `data`/`src` change). The
+same is `MarkdownService.parse(markdown, { renderedHtml })`. The HTML must be what Marked would have rendered for that
+Markdown: it is not checked.
 
 #### Link handling
 
@@ -1729,6 +1797,29 @@ and Mermaid export buttons created by the previous `render` of the same element,
 Each `MarkdownService` parses with its own `Marked` instance, so `MARKED_EXTENSIONS` and the configured renderer never
 modify the global `marked` object.
 
+### DOM-free entry point (`@fsegurai/ngx-markdown/core`)
+
+A Web Worker cannot import the package root (it needs Angular and, for some plugins, the DOM). The `core` entry point
+(22.2.0) holds the pure helpers, with no Angular or DOM import: the root re-exports the very same functions, so nothing
+changes for an application.
+
+```typescript
+import {
+  createEmojiConverter, // the emoji shortcode converter of Emoji-Toolkit's `emojiList`
+  emojiWalkTokens, // the Marked `walkTokens` that converts the text tokens
+  escapeHtml,
+  extractFrontMatter,
+  findKatexInlineStart, matchKatexBlock, matchKatexInline, // the delimiter rules of the KaTeX plugin
+  mermaidFenceExtension, // a Marked extension: `mermaid` fences become `<div class="mermaid">`
+  trimIndentation,
+} from '@fsegurai/ngx-markdown/core';
+```
+
+A worker that parses with Marked uses them to read the Markdown the way `<markdown>` does (`trimIndentation`, then
+`extractFrontMatter(...).content`, the emoji walker, the math tokenizer built on `matchKatexInline` /
+`matchKatexBlock`, the Mermaid fence), and its HTML goes back to the page through `[renderedHtml]`. A bundle of a
+worker that imports `/core` contains no `@angular/*`; `bun run check:lib-imports` keeps the entry point that way.
+
 ## Plugins
 
 This is the configuration of every optional feature of the library: **a plugin works only when its `withX()` feature is
@@ -1953,7 +2044,7 @@ provideMarkdown({
 
 ### Marked Extended integration
 
-[`@fsegurai/marked-extended-*`](https://github.com/fsegurai/marked-extensions) 18.1.0+ (22.1.0 targets 18.1.0; tabs, alerts, accordions, code blocks, footnotes…) plugs in with
+[`@fsegurai/marked-extended-*`](https://github.com/fsegurai/marked-extensions) 18.1.0+ (22.2.0 targets 18.2.0; tabs, alerts, accordions, code blocks, footnotes…) plugs in with
 `withMarkedExtended(features, options?)`. ngx-markdown has **no dependency** on those packages: install the ones you use
 and pass their objects in.
 

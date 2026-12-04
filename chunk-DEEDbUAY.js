@@ -1,0 +1,1 @@
+import{n as o}from"./chunk-Cvof6wl4.js";var d=o((n,a,o)=>{let t=/* @__PURE__ */ new Set,e=a;for(;e!==void 0&&!t.has(e);){if(e===n)return!0;t.add(e),e=o(e)}return!1},`wouldCreateContainmentCycle`);export{d as t};
