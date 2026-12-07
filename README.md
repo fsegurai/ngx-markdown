@@ -65,14 +65,18 @@ npm install @fsegurai/ngx-markdown marked@^18.0.0 --save
 > `katex ^0.19`, `mermaid ^12` and `emoji-toolkit ^11`. Mermaid 12 requires **Node.js ≥ 22.12** for build tooling and
 > a modern browser (e.g. Safari 17.4+). The `dist` paths used below for KaTeX, Mermaid and Emoji-Toolkit are unchanged.
 
-**Versions** — the library's major version follows Angular's; the latest release is **22.2.0**.
+**Versions** — the library's major version follows Angular's; the latest release is **22.3.0**.
 
 | ngx-markdown | Angular | marked | `@fsegurai/marked-extended-*` (optional) |
 |--------------|---------|--------|------------------------------------------|
+| 22.3.x       | `^22`   | `^18`  | 18.1.0                                   |
 | 22.2.x       | `^22`   | `^18`  | 18.1.0                                   |
 | 22.1.x       | `^22`   | `^18`  | 18.1.0                                   |
 | 22.0.x       | `^22`   | `^18`  | 19.0.0-beta.0                            |
 | 21.x         | `^21`   | `^18`  | —                                        |
+
+> :bulb: **Upgrading from 22.2 to 22.3:** nothing breaks. 22.3.0 updates `[renderedHtml]` incrementally and adds the opt-in
+> `[renderedPostprocess]` (see [CHANGELOG](CHANGELOG.md)).
 
 > :bulb: **Upgrading from 22.1 to 22.2:** nothing breaks. 22.2.0 adds the DOM-free `@fsegurai/ngx-markdown/core` entry
 > point, `withKatex({ lazy })`, `[renderedHtml]` and a `ready` output that lists the nodes it added (see
@@ -1493,6 +1497,12 @@ Marked, the `postprocess` hooks and the heading ids are skipped, and `headings` 
 the `data` it renders (like the other rendering options, a change of it applies to the next `data`/`src` change). The
 same is `MarkdownService.parse(markdown, { renderedHtml })`. The HTML must be what Marked would have rendered for that
 Markdown: it is not checked.
+
+With `provideMarkdown({ incrementalUpdates })` (the default) a new `renderedHtml` for the next state of the same note
+updates the element incrementally, as a new `data` does: the top-level blocks that did not change keep their DOM nodes,
+and `ready` lists only the nodes it replaced (`incremental: true`). Switching between `renderedHtml` and Marked's own
+output renders whole. `[renderedPostprocess]="true"` (`ParseOptions.renderedPostprocess`) also runs the `postprocess`
+hooks of the plugins on the HTML, before the sanitizer; it is off by default.
 
 #### Link handling
 

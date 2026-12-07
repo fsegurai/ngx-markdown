@@ -1,0 +1,1 @@
+import{Kt as aw,S as A,Vt as Zu,rn as g}from"./main-LLJ72UJQ.js";var p=class t{constructor(){this.httpClient=g(aw)}get(e){return this.httpClient.get(e,{responseType:`text`}).pipe(Zu())}static{this.ɵfac=function(a){return new(a||t)}}static{this.ɵprov=A({token:t,factory:t.ɵfac,providedIn:`root`})}};export{p as t};
